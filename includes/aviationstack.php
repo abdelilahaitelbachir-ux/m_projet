@@ -30,8 +30,9 @@ function aviationstack_departures(string $iata): array {
         }
     }
 
-    // Le plan gratuit d'Aviationstack n'accepte que HTTP (pas HTTPS).
-    $url = 'http://api.aviationstack.com/v1/flights?' . http_build_query([
+    // HTTPS obligatoire : la clé d'accès est envoyée dans la query string.
+    // Si votre abonnement Aviationstack ne propose pas HTTPS, désactivez l'intégration plutôt que d'exposer la clé en clair.
+    $url = 'https://api.aviationstack.com/v1/flights?' . http_build_query([
         'access_key' => AVIATIONSTACK_KEY, 'dep_iata' => $iata, 'limit' => 100,
     ]);
     $body = false; $code = 0;

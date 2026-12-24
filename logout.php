@@ -4,6 +4,7 @@ require_once 'includes/functions.php';
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     verify_csrf();
+    if (($_SESSION['user']['role'] ?? '') === 'admin') { try { require_once 'vendor/autoload.php'; require_once 'src/Services/AuditLogger.php'; (new \AirFly\Services\AuditLogger($pdo))->log((int)$_SESSION['user']['id'],'admin.logout','session',null,[]); } catch (Throwable $auditError) { error_log('Admin logout audit failed: '.$auditError->getMessage()); } }
     $_SESSION = [];
     if (ini_get('session.use_cookies')) {
         $p = session_get_cookie_params();

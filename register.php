@@ -8,14 +8,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $name = trim($_POST['name'] ?? '');
     $email = strtolower(trim($_POST['email'] ?? ''));
     $password = $_POST['password'] ?? '';
-    if ($name === '' || mb_strlen($name) > 120 || !filter_var($email, FILTER_VALIDATE_EMAIL) || strlen($password) < 8 || strlen($password) > 72) {
-        $error = 'Vérifiez les champs. Le mot de passe doit contenir entre 8 et 72 caractères.';
+    if ($name === '' || mb_strlen($name) > 120 || !filter_var($email, FILTER_VALIDATE_EMAIL) || strlen($password) < 12 || strlen($password) > 72 || !preg_match('/[A-Z]/', $password) || !preg_match('/[a-z]/', $password) || !preg_match('/[0-9]/', $password)) {
+        $error = 'Vérifiez les champs. Le mot de passe doit contenir 12 à 72 caractères, avec majuscule, minuscule et chiffre.';
     } else {
         try {
             $stmt = $pdo->prepare('INSERT INTO users (name,email,password) VALUES (?,?,?)');
             $stmt->execute([$name, $email, password_hash($password, PASSWORD_DEFAULT)]);
             session_regenerate_id(true);
-            $_SESSION['user'] = ['id' => (int)$pdo->lastInsertId(), 'name' => $name, 'email' => $email, 'role' => 'customer'];
+            $_SESSION['user'] = ['id' => (int)$pdo->lastInsertId(), 'name' => $name, 'email' => $email, 'role' => 'customer', 'session_version' => 1];
+            $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
             header('Location: index.php'); exit;
         } catch (PDOException $e) {
             if ($e->getCode() === '23000') {
@@ -36,7 +37,7 @@ require 'includes/header.php';
     <input type="hidden" name="csrf_token" value="<?= e(csrf_token()) ?>">
     <label>Nom complet<input name="name" required maxlength="120" value="<?= e($_POST['name'] ?? '') ?>"></label>
     <label>Adresse e-mail<input type="email" name="email" required value="<?= e($_POST['email'] ?? '') ?>"></label>
-    <label>Mot de passe<input type="password" name="password" minlength="8" maxlength="72" required></label>
+    <label>Mot de passe<input type="password" name="password" minlength="12" maxlength="72" required></label>
     <button class="button button-gold full">Créer mon compte</button>
     <p class="muted center">Déjà inscrit ? <a href="login.php">Se connecter</a></p>
 </form></section>

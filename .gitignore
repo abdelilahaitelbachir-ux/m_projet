@@ -1,0 +1,30 @@
+﻿# Environment secrets
+.env
+.env.*
+!.env.example
+!.env.exemple
+
+# Dependencies
+/vendor/
+
+# Local storage
+/storage/cache/*
+/storage/logs/*
+/storage/tickets/*
+!/storage/cache/.gitkeep
+!/storage/logs/.gitkeep
+!/storage/tickets/.gitkeep
+
+# Local test files
+test-config.php
+test_db.php
+
+# Backup files
+*.bak
+flights_backup.php
+
+# Logs
+*.log
+
+# Old backup files
+/includes/oag_backup.php

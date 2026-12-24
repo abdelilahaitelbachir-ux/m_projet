@@ -6,7 +6,7 @@ require_login();
 $flightId = (int)($_GET['flight_id'] ?? $_POST['flight_id'] ?? 0);
 $passengers = max(1, min(6, (int)($_GET['passengers'] ?? $_POST['passengers'] ?? 1)));
 
-$stmt = $pdo->prepare("SELECT * FROM flights WHERE id=? AND status='active' AND departure_at>NOW()");
+$stmt = $pdo->prepare("SELECT id,flight_number,origin,destination,departure_at,arrival_at,base_price,status FROM flights WHERE id=? AND status='active' AND departure_at>UTC_TIMESTAMP()");
 $stmt->execute([$flightId]);
 $flight = $stmt->fetch();
 if (!$flight) { http_response_code(404); exit('Vol introuvable ou déjà parti.'); }
@@ -34,7 +34,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 }
 
 // ALL seats (booked ones included, shown as disabled)
-$seatStmt = $pdo->prepare("SELECT * FROM seats WHERE flight_id=? ORDER BY FIELD(class,'business','economy'), `row_number`, seat_letter");
+$seatStmt = $pdo->prepare("SELECT id,flight_id,seat_number,`row_number`,seat_letter,class,position,price,status FROM seats WHERE flight_id=? ORDER BY FIELD(class,'business','economy'), `row_number`, seat_letter");
 $seatStmt->execute([$flightId]);
 $grouped = [];
 foreach ($seatStmt->fetchAll() as $s) {

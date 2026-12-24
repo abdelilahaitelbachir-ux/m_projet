@@ -1,5 +1,8 @@
 <?php
 if (session_status() === PHP_SESSION_NONE) {
+    $https = !empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off';
+    session_set_cookie_params(['lifetime'=>0,'path'=>'/','secure'=>$https,'httponly'=>true,'samesite'=>'Lax']);
+    ini_set('session.use_strict_mode','1');
     session_start();
 }
 
@@ -8,7 +11,17 @@ function e($value): string {
 }
 
 function is_logged_in(): bool {
-    return isset($_SESSION['user']);
+    static $checked = null;
+    if ($checked !== null) return $checked;
+    if (empty($_SESSION['user']['id'])) return $checked = false;
+    // Password reset increments session_version, invalidating every older login.
+    global $pdo;
+    if (isset($pdo) && $pdo instanceof PDO) {
+        try { $q=$pdo->prepare('SELECT session_version FROM users WHERE id=?'); $q->execute([(int)$_SESSION['user']['id']]); $v=$q->fetchColumn();
+            if ($v===false || (int)$v !== (int)($_SESSION['user']['session_version'] ?? 1)) { unset($_SESSION['user']); return $checked = false; }
+        } catch (Throwable $e) { error_log('Session version check failed: '.$e->getMessage()); return $checked = false; }
+    }
+    return $checked = true;
 }
 
 function require_login(): void {
@@ -19,9 +32,7 @@ function require_login(): void {
 }
 
 function csrf_token(): string {
-    if (empty($_SESSION['csrf_token'])) {
-        $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
-    }
+    if (empty($_SESSION['csrf_token'])) $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
     return $_SESSION['csrf_token'];
 }
 
@@ -45,11 +56,16 @@ function is_admin(): bool {
 
 /** Crée un vol + 8 rangées × 6 sièges (2 rangées business). Retourne l'id du vol. */
 function create_flight_with_seats(PDO $pdo, string $origin, string $destination, string $departure, string $arrival, float $price): int {
+    $localTz = new DateTimeZone((string)(getenv('APP_TIMEZONE') ?: 'Africa/Casablanca'));
+    $utcTz = new DateTimeZone('UTC');
+    $departureUtc = (new DateTimeImmutable($departure, $localTz))->setTimezone($utcTz)->format('Y-m-d H:i:s');
+    $arrivalUtc = (new DateTimeImmutable($arrival, $localTz))->setTimezone($utcTz)->format('Y-m-d H:i:s');
     $pdo->beginTransaction();
     try {
         $pdo->prepare("INSERT INTO flights (origin,destination,departure_at,arrival_at,base_price,status) VALUES (?,?,?,?,?,'active')")
-            ->execute([$origin, $destination, $departure, $arrival, $price]);
+            ->execute([$origin, $destination, $departureUtc, $arrivalUtc, $price]);
         $flightId = (int)$pdo->lastInsertId();
+        $pdo->prepare('UPDATE flights SET flight_number=? WHERE id=?')->execute(['AF' . str_pad((string)$flightId, 5, '0', STR_PAD_LEFT), $flightId]);
         $insert = $pdo->prepare("INSERT INTO seats (flight_id,seat_number,`row_number`,seat_letter,class,position,price,status) VALUES (?,?,?,?,?,?,?,'available')");
         for ($r = 1; $r <= 8; $r++) {
             foreach (['A','B','C','D','E','F'] as $letter) {
@@ -75,56 +91,13 @@ function base_url(): string {
 
 if (!class_exists('BookingException')) { class BookingException extends Exception {} }
 
-/** Validation Luhn (numéro de carte). */
-function luhn_valid(string $number): bool {
-    $number = preg_replace('/\D/', '', $number);
-    $len = strlen($number);
-    if ($len < 13 || $len > 19) return false;
-    $sum = 0;
-    for ($i = 0; $i < $len; $i++) {
-        $d = (int)$number[$len - 1 - $i];
-        if ($i % 2 === 1) { $d *= 2; if ($d > 9) $d -= 9; }
-        $sum += $d;
-    }
-    return $sum % 10 === 0;
-}
-
-/**
- * Réserve les sièges dans une transaction. Retourne la référence.
- * Lance BookingException si un siège n'est plus disponible.
- */
-function book_seats(PDO $pdo, int $userId, int $flightId, array $seatIds, int $passengers): string {
-    $seatIds = array_values(array_unique(array_filter(array_map('intval', $seatIds), fn($v) => $v > 0)));
-    if (count($seatIds) !== $passengers) throw new BookingException("Sélectionnez exactement $passengers siège(s).");
+/** Store security events without retaining raw login identifiers. */
+function log_security_event(PDO $pdo, string $type, ?string $identifierHash = null): void {
     try {
-        $pdo->beginTransaction();
-        $f = $pdo->prepare("SELECT id FROM flights WHERE id=? AND status='active' AND departure_at>NOW() FOR UPDATE");
-        $f->execute([$flightId]);
-        if (!$f->fetch()) throw new BookingException('Ce vol n’est plus disponible.');
-
-        $ph = implode(',', array_fill(0, count($seatIds), '?'));
-        $check = $pdo->prepare("SELECT id,seat_number,price FROM seats WHERE flight_id=? AND status='available' AND id IN ($ph) FOR UPDATE");
-        $check->execute(array_merge([$flightId], $seatIds));
-        $chosen = $check->fetchAll();
-        if (count($chosen) !== $passengers) throw new BookingException('Un siège vient d’être réservé. Choisissez à nouveau.');
-
-        $total = array_sum(array_column($chosen, 'price'));
-        $ref = 'AF' . strtoupper(bin2hex(random_bytes(4)));
-        $pdo->prepare("INSERT INTO bookings (user_id,flight_id,booking_reference,total_price,status) VALUES (?,?,?,?, 'confirmed')")
-            ->execute([$userId, $flightId, $ref, $total]);
-        $bookingId = (int)$pdo->lastInsertId();
-
-        $up = $pdo->prepare("UPDATE seats SET status='booked' WHERE id=? AND status='available'");
-        $link = $pdo->prepare("INSERT INTO booking_seats (booking_id,seat_id) VALUES (?,?)");
-        foreach ($chosen as $seat) {
-            $up->execute([$seat['id']]);
-            if ($up->rowCount() !== 1) throw new BookingException('Ce siège n’est plus disponible.');
-            $link->execute([$bookingId, $seat['id']]);
-        }
-        $pdo->commit();
-        return $ref;
-    } catch (Throwable $e) {
-        if ($pdo->inTransaction()) $pdo->rollBack();
-        throw $e;
-    }
+        $ipHash=hash('sha256',(string)($_SERVER['REMOTE_ADDR']??'0.0.0.0'));
+        $recent=$pdo->prepare('SELECT 1 FROM security_events WHERE event_type=? AND identifier_hash <=> ? AND ip_hash=? AND created_at>DATE_SUB(UTC_TIMESTAMP(),INTERVAL 5 MINUTE) LIMIT 1');
+        $recent->execute([$type,$identifierHash,$ipHash]);if($recent->fetchColumn())return;
+        $stmt=$pdo->prepare('INSERT INTO security_events(event_type,identifier_hash,ip_hash,user_agent,created_at) VALUES(?,?,?,?,UTC_TIMESTAMP())');
+        $stmt->execute([$type,$identifierHash,$ipHash,substr((string)($_SERVER['HTTP_USER_AGENT']??''),0,500)]);
+    } catch (Throwable $e) { error_log('Security event logging failed: '.$e->getMessage()); }
 }

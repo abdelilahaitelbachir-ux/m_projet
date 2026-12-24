@@ -1,0 +1,4 @@
+<?php
+require_once __DIR__.'/config/database.php';require_once __DIR__.'/includes/functions.php';require_once __DIR__.'/vendor/autoload.php';require_login();
+$ref=trim((string)($_GET['ref']??''));$safeRef=preg_replace('/[^A-Z0-9]/','',$ref);$q=$pdo->prepare('SELECT id FROM bookings WHERE booking_reference=? AND user_id=? AND status=\'confirmed\'');$q->execute([$ref,(int)$_SESSION['user']['id']]);$id=(int)$q->fetchColumn();if(!$id){http_response_code(404);exit('Billet introuvable.');}
+try{$path=(new \AirFly\Services\TicketService($pdo,__DIR__.'/storage/tickets'))->generate($id);header('Content-Type: application/pdf');header('Content-Disposition: attachment; filename="AirFly-'.$safeRef.'.pdf"');header('Content-Length: '.filesize($path));readfile($path);}catch(Throwable $e){error_log('Ticket PDF error: '.$e->getMessage());http_response_code(500);exit('Impossible de générer le billet.');}

@@ -1,47 +1,18 @@
 <?php
-// Admin uniquement.
-// GET  /api/admin-flights.php                                  → tous les vols
-// POST /api/admin-flights.php  {"action":"add","origin":"Agadir","destination":"Paris",
-//        "departure_at":"2026-12-20T10:00","arrival_at":"2026-12-20T14:30","base_price":1200}
-// POST /api/admin-flights.php  {"action":"deactivate","flight_id":3}
-// POST : en-tête X-CSRF-Token requis (récupérable via api/bookings.php ou la balise meta csrf-token)
-require_once __DIR__ . '/_bootstrap.php';
-api_require_admin();
-
-if ($_SERVER['REQUEST_METHOD'] === 'GET') {
-    $rows = $pdo->query("SELECT f.*, (SELECT COUNT(*) FROM seats s WHERE s.flight_id=f.id AND s.status='available') AS available_seats
-        FROM flights f ORDER BY f.departure_at DESC")->fetchAll();
-    json_out(['count' => count($rows), 'flights' => $rows]);
+require_once __DIR__.'/_bootstrap.php';require_once __DIR__.'/../vendor/autoload.php';require_once __DIR__.'/../src/Services/AuditLogger.php';api_require_admin();$admin=(int)$_SESSION['user']['id'];
+if($_SERVER['REQUEST_METHOD']==='GET'){$page=max(1,min(100000,(int)($_GET['page']??1)));$size=max(5,min(50,(int)($_GET['per_page']??20)));$offset=($page-1)*$size;$total=(int)$pdo->query('SELECT COUNT(*) FROM flights')->fetchColumn();$q=$pdo->query("SELECT f.id,f.flight_number,f.origin,f.destination,f.departure_at,f.arrival_at,f.base_price,f.status,COUNT(CASE WHEN s.status='available' THEN 1 END) available_seats FROM flights f LEFT JOIN seats s ON s.flight_id=f.id GROUP BY f.id,f.flight_number,f.origin,f.destination,f.departure_at,f.arrival_at,f.base_price,f.status ORDER BY f.departure_at DESC LIMIT {$size} OFFSET {$offset}");$rows=$q->fetchAll();json_out(['count'=>count($rows),'total'=>$total,'page'=>$page,'per_page'=>$size,'flights'=>$rows]);}
+api_require_method('POST');api_verify_csrf();$in=api_json_body();$action=(string)($in['action']??'');$audit=new \AirFly\Services\AuditLogger($pdo);
+if($action==='add'){
+ $in['departure_at']=str_replace('T',' ',(string)($in['departure_at']??''));$in['arrival_at']=str_replace('T',' ',(string)($in['arrival_at']??''));
+ $validation=\AirFly\Helpers\Validator::flightErrors($in);if($validation)json_out(['error'=>'Informations du vol invalides.','errors'=>$validation],422);
+ $origin=trim((string)$in['origin']);$destination=trim((string)$in['destination']);$dep=(string)$in['departure_at'];$arr=(string)$in['arrival_at'];$price=(float)$in['base_price'];
+ try{$id=create_flight_with_seats($pdo,$origin,$destination,$dep,$arr,(float)$price);try{$audit->log($admin,'flight.created','flight',$id,['origin'=>$origin,'destination'=>$destination,'departure_at'=>$dep,'price'=>$price]);}catch(Throwable $auditError){error_log('Flight creation audit failed: '.$auditError->getMessage());}json_out(['flight_id'=>$id],201);}catch(Throwable $e){error_log('Admin add flight: '.$e->getMessage());json_out(['error'=>'Erreur serveur.'],500);}
 }
-
-api_require_method('POST');
-api_verify_csrf();
-$in = api_json_body();
-$action = $in['action'] ?? '';
-
-if ($action === 'add') {
-    $origin = trim((string)($in['origin'] ?? ''));
-    $destination = trim((string)($in['destination'] ?? ''));
-    $dep = (string)($in['departure_at'] ?? '');
-    $arr = (string)($in['arrival_at'] ?? '');
-    $price = (float)($in['base_price'] ?? 0);
-    if ($origin === '' || $destination === '' || $origin === $destination || !strtotime($dep) || strtotime($arr) <= strtotime($dep) || $price <= 0) {
-        json_out(['error' => 'Informations du vol invalides.'], 422);
-    }
-    try {
-        $id = create_flight_with_seats($pdo, $origin, $destination, $dep, $arr, $price);
-        json_out(['ok' => true, 'flight_id' => $id], 201);
-    } catch (Throwable $e) {
-        error_log('Add flight error: ' . $e->getMessage());
-        json_out(['error' => 'Erreur serveur.'], 500);
-    }
+if($action==='deactivate'){
+ $id=(int)($in['flight_id']??0);try{$pdo->beginTransaction();$q=$pdo->prepare('SELECT id,status FROM flights WHERE id=? FOR UPDATE');$q->execute([$id]);$f=$q->fetch();if(!$f||$f['status']!=='active'){$pdo->rollBack();json_out(['error'=>'Vol introuvable ou déjà désactivé.'],404);}
+ $c=$pdo->prepare("SELECT COUNT(*) FROM bookings WHERE flight_id=? AND status='confirmed'");$c->execute([$id]);if((int)$c->fetchColumn()>0){$pdo->rollBack();json_out(['error'=>'Ce vol possède des billets payés. Effectuez les remboursements avant de le désactiver.'],409);}
+ $pending=$pdo->prepare("SELECT p.stripe_session_id FROM payments p JOIN bookings b ON b.id=p.booking_id WHERE b.flight_id=? AND b.status='pending_payment' AND p.stripe_session_id IS NOT NULL");$pending->execute([$id]);$pendingSessions=$pending->fetchAll(PDO::FETCH_COLUMN);if($pendingSessions){\Stripe\Stripe::setApiKey((string)getenv('STRIPE_SECRET_KEY'));foreach($pendingSessions as $sid){$cs=\Stripe\Checkout\Session::retrieve($sid);if($cs->status==='complete'&&$cs->payment_status==='paid')throw new RuntimeException('Un paiement est déjà terminé pour une réservation en attente.');if($cs->status==='open')$cs->expire();}}
+ $pdo->prepare("UPDATE flights SET status='cancelled' WHERE id=?")->execute([$id]);$pdo->prepare("UPDATE seats s JOIN booking_seats bs ON bs.seat_id=s.id JOIN bookings b ON b.id=bs.booking_id SET s.status='available' WHERE b.flight_id=? AND s.status='held'")->execute([$id]);$pdo->prepare("DELETE bs FROM booking_seats bs JOIN bookings b ON b.id=bs.booking_id WHERE b.flight_id=? AND b.status='pending_payment'")->execute([$id]);$pdo->prepare("UPDATE bookings SET status='expired',hold_expires_at=NULL WHERE flight_id=? AND status='pending_payment'")->execute([$id]);$pdo->prepare("UPDATE payments p JOIN bookings b ON b.id=p.booking_id SET p.status='expired' WHERE b.flight_id=? AND p.status IN ('creating','pending')")->execute([$id]);$audit->log($admin,'flight.deactivated','flight',$id,['previous_status'=>'active','new_status'=>'cancelled']);$pdo->commit();json_out(['flight_id'=>$id,'status'=>'cancelled']);
+ }catch(Throwable $e){if($pdo->inTransaction())$pdo->rollBack();error_log('Admin deactivate flight: '.$e->getMessage());json_out(['error'=>'Erreur serveur.'],500);}
 }
-
-if ($action === 'deactivate') {
-    $st = $pdo->prepare("UPDATE flights SET status='cancelled' WHERE id=?");
-    $st->execute([(int)($in['flight_id'] ?? 0)]);
-    if ($st->rowCount() === 0) json_out(['error' => 'Vol introuvable ou déjà désactivé.'], 404);
-    json_out(['ok' => true]);
-}
-
-json_out(['error' => 'Action inconnue.'], 422);
+json_out(['error'=>'Action inconnue.'],422);

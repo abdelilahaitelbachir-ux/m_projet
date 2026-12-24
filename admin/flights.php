@@ -1,55 +1,16 @@
 <?php
-require_once '../config/database.php';
-require_once '../includes/functions.php';
-require_login();
-if (($_SESSION['user']['role'] ?? '') !== 'admin') { http_response_code(403); exit('Accès interdit.'); }
-$message = '';
-if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    verify_csrf();
-    $action = $_POST['action'] ?? '';
-    if ($action === 'add') {
-        $origin = trim($_POST['origin'] ?? '');
-        $destination = trim($_POST['destination'] ?? '');
-        $departure = $_POST['departure_at'] ?? '';
-        $arrival = $_POST['arrival_at'] ?? '';
-        $price = (float)($_POST['base_price'] ?? 0);
-        if ($origin && $destination && $origin !== $destination && strtotime($departure) && strtotime($arrival) > strtotime($departure) && $price > 0) {
-            $stmt = $pdo->prepare("INSERT INTO flights (origin,destination,departure_at,arrival_at,base_price,status) VALUES (?,?,?,?,?,'active')");
-            $stmt->execute([$origin,$destination,$departure,$arrival,$price]);
-            $flightId = (int)$pdo->lastInsertId();
-            $insert = $pdo->prepare("INSERT INTO seats (flight_id,seat_number,`row_number`,seat_letter,class,position,price,status) VALUES (?,?,?,?,?,?,?,'available')");
-            for ($r=1; $r<=8; $r++) {
-                foreach (['A','B','C','D','E','F'] as $i=>$letter) {
-                    $class = $r <= 2 ? 'business' : 'economy';
-                    $position = in_array($letter,['A','F'],true) ? 'window' : (in_array($letter,['C','D'],true) ? 'aisle' : 'middle');
-                    $seatPrice = $class === 'business' ? $price * 2.2 : $price;
-                    $insert->execute([$flightId,$r.$letter,$r,$letter,$class,$position,$seatPrice]);
-                }
-            }
-            $message = 'Vol ajouté avec ses sièges.';
-        } else { $message = 'Vérifiez les informations du vol.'; }
-    } elseif ($action === 'deactivate') {
-        $stmt = $pdo->prepare("UPDATE flights SET status='cancelled' WHERE id=?");
-        $stmt->execute([(int)$_POST['flight_id']]);
-        $message = 'Vol désactivé.';
-    }
+require_once '../config/database.php';require_once '../includes/functions.php';require_once '../vendor/autoload.php';require_once '../src/Services/AuditLogger.php';require_login();if(!is_admin()){http_response_code(403);exit('Accès interdit.');}
+$message='';$adminId=(int)$_SESSION['user']['id'];$audit=new \AirFly\Services\AuditLogger($pdo);
+if($_SERVER['REQUEST_METHOD']==='POST'){verify_csrf();$action=(string)($_POST['action']??'');
+ if($action==='add'){$origin=trim((string)($_POST['origin']??''));$destination=trim((string)($_POST['destination']??''));$departure=(string)($_POST['departure_at']??'');$arrival=(string)($_POST['arrival_at']??'');$price=filter_var($_POST['base_price']??null,FILTER_VALIDATE_FLOAT);
+  if($origin===''||$destination===''||$origin===$destination||mb_strlen($origin)>100||mb_strlen($destination)>100||!$price||$price<=0||strtotime($departure)<=time()||strtotime($arrival)<=strtotime($departure))$message='Vérifiez les informations du vol.';
+  else try{$id=create_flight_with_seats($pdo,$origin,$destination,$departure,$arrival,(float)$price);try{$audit->log($adminId,'flight.created','flight',$id,['origin'=>$origin,'destination'=>$destination,'departure_at'=>$departure,'arrival_at'=>$arrival,'base_price'=>$price]);}catch(Throwable $auditError){error_log('Flight creation audit failed: '.$auditError->getMessage());}$message='Vol ajouté avec ses sièges.';}catch(Throwable $e){error_log('Admin flight create: '.$e->getMessage());$message='Impossible de créer le vol.';}
+ }elseif($action==='deactivate'){$id=(int)($_POST['flight_id']??0);try{$pdo->beginTransaction();$q=$pdo->prepare('SELECT id,status FROM flights WHERE id=? FOR UPDATE');$q->execute([$id]);$f=$q->fetch();$c=$pdo->prepare("SELECT COUNT(*) FROM bookings WHERE flight_id=? AND status='confirmed'");$c->execute([$id]);if(!$f||$f['status']!=='active')throw new RuntimeException('Vol introuvable ou déjà désactivé.');if((int)$c->fetchColumn()>0)throw new RuntimeException('Le vol a des billets payés. Remboursez-les avant désactivation.');$pending=$pdo->prepare("SELECT p.stripe_session_id FROM payments p JOIN bookings b ON b.id=p.booking_id WHERE b.flight_id=? AND b.status='pending_payment' AND p.stripe_session_id IS NOT NULL");$pending->execute([$id]);$pendingSessions=$pending->fetchAll(PDO::FETCH_COLUMN);if($pendingSessions){\Stripe\Stripe::setApiKey((string)getenv('STRIPE_SECRET_KEY'));foreach($pendingSessions as $sid){$cs=\Stripe\Checkout\Session::retrieve($sid);if($cs->status==='complete'&&$cs->payment_status==='paid')throw new RuntimeException('Un paiement est déjà terminé pour une réservation en attente.');if($cs->status==='open')$cs->expire();}}$pdo->prepare("UPDATE seats s JOIN booking_seats bs ON bs.seat_id=s.id JOIN bookings b ON b.id=bs.booking_id SET s.status='available' WHERE b.flight_id=? AND s.status='held'")->execute([$id]);$pdo->prepare("DELETE bs FROM booking_seats bs JOIN bookings b ON b.id=bs.booking_id WHERE b.flight_id=? AND b.status='pending_payment'")->execute([$id]);$pdo->prepare("UPDATE bookings SET status='expired',hold_expires_at=NULL WHERE flight_id=? AND status='pending_payment'")->execute([$id]);$pdo->prepare("UPDATE payments p JOIN bookings b ON b.id=p.booking_id SET p.status='expired' WHERE b.flight_id=? AND p.status IN ('creating','pending')")->execute([$id]);$pdo->prepare("UPDATE flights SET status='cancelled' WHERE id=?")->execute([$id]);$audit->log($adminId,'flight.deactivated','flight',$id,['previous_status'=>'active','new_status'=>'cancelled']);$pdo->commit();$message='Vol désactivé.';}catch(Throwable $e){if($pdo->inTransaction())$pdo->rollBack();$message=$e instanceof RuntimeException?$e->getMessage():'Erreur lors de la désactivation.';}
+ }
 }
-$flights = $pdo->query("SELECT * FROM flights ORDER BY departure_at DESC")->fetchAll();
-$pageTitle = 'Gestion des vols';
-require '../includes/header.php';
-?>
-<section class="page-heading"><p class="eyebrow">ADMINISTRATION</p><h1>Gestion des vols</h1></section>
-<?php if ($message): ?><div class="success"><?= e($message) ?></div><?php endif; ?>
-<form class="admin-form" method="post">
-    <h2>Ajouter un vol</h2><input type="hidden" name="csrf_token" value="<?= e(csrf_token()) ?>"><input type="hidden" name="action" value="add">
-    <div class="form-grid">
-        <label>Départ<input name="origin" required placeholder="Agadir"></label>
-        <label>Destination<input name="destination" required placeholder="Paris"></label>
-        <label>Date et heure de départ<input type="datetime-local" name="departure_at" required></label>
-        <label>Date et heure d'arrivée<input type="datetime-local" name="arrival_at" required></label>
-        <label>Prix de base (MAD)<input type="number" name="base_price" min="1" step="0.01" required></label>
-    </div><button class="button button-gold">Ajouter le vol</button>
-</form>
-<div class="flight-list"><?php foreach ($flights as $f): ?><article class="flight-card"><strong><?= e($f['origin']) ?> → <?= e($f['destination']) ?></strong><p><?= e($f['departure_at']) ?> · <?= money($f['base_price']) ?> · <?= e($f['status']) ?></p>
-<?php if ($f['status']==='active'): ?><form method="post" onsubmit="return confirm('Désactiver ce vol ?')"><input type="hidden" name="csrf_token" value="<?= e(csrf_token()) ?>"><input type="hidden" name="action" value="deactivate"><input type="hidden" name="flight_id" value="<?= (int)$f['id'] ?>"><button class="button button-dark">Désactiver</button></form><?php endif; ?></article><?php endforeach; ?></div>
-<?php require '../includes/footer.php'; ?>
+$page=max(1,min(100000,(int)($_GET['page']??1)));$perPage=20;$total=(int)$pdo->query('SELECT COUNT(*) FROM flights')->fetchColumn();$pages=max(1,(int)ceil($total/$perPage));$page=min($page,$pages);$offset=($page-1)*$perPage;$flights=$pdo->query("SELECT id,flight_number,origin,destination,departure_at,arrival_at,base_price,status FROM flights ORDER BY departure_at DESC,id DESC LIMIT {$perPage} OFFSET {$offset}")->fetchAll();
+$pageTitle='Gestion des vols';require '../includes/header.php';?>
+<section class="page-heading"><p class="eyebrow">ADMINISTRATION</p><h1>Gestion des vols</h1></section><?php if($message):?><div class="success"><?=e($message)?></div><?php endif;?>
+<form class="admin-form" method="post"><h2>Ajouter un vol</h2><input type="hidden" name="csrf_token" value="<?=e(csrf_token())?>"><input type="hidden" name="action" value="add"><div class="form-grid"><label>Départ<input name="origin" required maxlength="100" placeholder="Agadir"></label><label>Destination<input name="destination" required maxlength="100" placeholder="Paris"></label><label>Date et heure de départ<input type="datetime-local" name="departure_at" required></label><label>Date et heure d'arrivée<input type="datetime-local" name="arrival_at" required></label><label>Prix de base (MAD)<input type="number" name="base_price" min="1" step="0.01" required></label></div><button class="button button-gold">Ajouter le vol</button></form>
+<div class="flight-list"><?php foreach($flights as $f):?><article class="flight-card"><strong><?=e($f['flight_number'])?> · <?=e($f['origin'])?> → <?=e($f['destination'])?></strong><p><?=e($f['departure_at'])?> · <?=e(money($f['base_price']))?> · <?=e($f['status'])?></p><?php if($f['status']==='active'):?><form method="post" onsubmit="return confirm('Désactiver ce vol ? Les billets déjà payés doivent être remboursés avant cette opération.')"><input type="hidden" name="csrf_token" value="<?=e(csrf_token())?>"><input type="hidden" name="action" value="deactivate"><input type="hidden" name="flight_id" value="<?=$f['id']?>"><button class="button button-dark">Désactiver</button></form><?php endif;?></article><?php endforeach;?></div>
+<?php if($pages>1):?><nav class="pagination"><a href="?page=<?=max(1,$page-1)?>">← Précédent</a><span>Page <?=$page?> / <?=$pages?></span><a href="?page=<?=min($pages,$page+1)?>">Suivant →</a></nav><?php endif;?><?php require '../includes/footer.php';?>

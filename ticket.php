@@ -6,11 +6,11 @@ require_login();
 
 $ref = trim($_GET['ref'] ?? '');
 $stmt = $pdo->prepare("SELECT b.booking_reference,b.total_price,b.status,u.name,
-    f.origin,f.destination,f.departure_at,f.arrival_at,
+    f.flight_number,f.origin,f.destination,f.departure_at,f.arrival_at,
     GROUP_CONCAT(s.seat_number ORDER BY s.seat_number SEPARATOR ', ') AS seats
     FROM bookings b JOIN users u ON u.id=b.user_id JOIN flights f ON f.id=b.flight_id
     LEFT JOIN booking_seats bs ON bs.booking_id=b.id LEFT JOIN seats s ON s.id=bs.seat_id
-    WHERE b.booking_reference=? AND (b.user_id=? OR ?=1) GROUP BY b.id");
+    WHERE b.booking_reference=? AND (b.user_id=? OR ?=1) GROUP BY b.id,b.booking_reference,b.total_price,b.status,u.name,f.flight_number,f.origin,f.destination,f.departure_at,f.arrival_at");
 $stmt->execute([$ref, $_SESSION['user']['id'], is_admin() ? 1 : 0]);
 $b = $stmt->fetch();
 if (!$b || $b['status'] !== 'confirmed') { http_response_code(404); exit('Billet introuvable.'); }
@@ -60,6 +60,7 @@ small{display:block;font-size:10px;letter-spacing:1.5px;color:var(--muted);margi
   </div>
   <div class="grid">
     <div><small>PASSAGER</small><strong><?= e($b['name']) ?></strong></div>
+    <div><small>VOL</small><strong><?= e($b['flight_number']) ?></strong></div>
     <div><small>DATE</small><strong><?= date('d/m/Y', strtotime($b['departure_at'])) ?></strong></div>
     <div><small>SIÈGE(S)</small><strong><?= e($b['seats'] ?: '—') ?></strong></div>
     <div><small>TOTAL</small><strong><?= e(money($b['total_price'])) ?></strong></div>

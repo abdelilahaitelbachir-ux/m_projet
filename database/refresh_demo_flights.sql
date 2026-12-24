@@ -1,4 +1,4 @@
-USE airfly;
+USE `airfly.1`;
 
 -- Ajoute de nouveaux vols de démonstration à partir de MAINTENANT (à relancer quand les vols sont passés)
 INSERT INTO flights (origin,destination,departure_at,arrival_at,base_price,status) VALUES

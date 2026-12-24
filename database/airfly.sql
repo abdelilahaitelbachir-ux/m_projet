@@ -1,5 +1,5 @@
-CREATE DATABASE IF NOT EXISTS airfly CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
-USE airfly;
+CREATE DATABASE IF NOT EXISTS `airfly.1` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+USE `airfly.1`;
 
 CREATE TABLE IF NOT EXISTS users (
     id INT AUTO_INCREMENT PRIMARY KEY,
@@ -31,7 +31,7 @@ CREATE TABLE IF NOT EXISTS seats (
     class ENUM('business','economy') NOT NULL,
     position ENUM('window','middle','aisle') NOT NULL,
     price DECIMAL(10,2) NOT NULL,
-    status ENUM('available','booked') NOT NULL DEFAULT 'available',
+    status ENUM('available','held','booked') NOT NULL DEFAULT 'available',
     UNIQUE KEY unique_seat_flight (flight_id,seat_number),
     CONSTRAINT fk_seat_flight FOREIGN KEY (flight_id) REFERENCES flights(id) ON DELETE CASCADE
 ) ENGINE=InnoDB;
@@ -73,16 +73,16 @@ CREATE TABLE IF NOT EXISTS login_attempts (
 -- mot de passe: Admin123!
 -- À changer avant toute mise en ligne réelle.
 INSERT IGNORE INTO users (name,email,password,role) VALUES
-('AirFly Admin','admin@airfly.test','$2y$10$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2.uheWG/igi','admin');
+('AirFly Admin','admin@airfly.test','$2y$12$UGKz4RlVz/c2ncmquJ/itucQ4/HX3vkNLBDbCcr.tPwjqtuWWUJz2','admin');
 
 -- Vols de démonstration. Dates futures relatives à la date d'importation.
 INSERT INTO flights (origin,destination,departure_at,arrival_at,base_price,status) VALUES
-('Agadir','Paris',          DATE_ADD(NOW(), INTERVAL 3 DAY),  DATE_ADD(NOW(), INTERVAL 3 DAY)  + INTERVAL 3 HOUR,1800,'active'),
-('Agadir','Casablanca',     DATE_ADD(NOW(), INTERVAL 4 DAY),  DATE_ADD(NOW(), INTERVAL 4 DAY)  + INTERVAL 1 HOUR,450, 'active'),
-('Casablanca','Istanbul',   DATE_ADD(NOW(), INTERVAL 5 DAY),  DATE_ADD(NOW(), INTERVAL 5 DAY)  + INTERVAL 4 HOUR,2200,'active'),
-('Marrakech','Madrid',      DATE_ADD(NOW(), INTERVAL 7 DAY),  DATE_ADD(NOW(), INTERVAL 7 DAY)  + INTERVAL 2 HOUR,1250,'active'),
-('Agadir','Madrid',         DATE_ADD(NOW(), INTERVAL 10 DAY), DATE_ADD(NOW(), INTERVAL 10 DAY) + INTERVAL 3 HOUR,1500,'active'),
-('Casablanca','Paris',      DATE_ADD(NOW(), INTERVAL 14 DAY), DATE_ADD(NOW(), INTERVAL 14 DAY) + INTERVAL 3 HOUR,1700,'active');
+('Agadir','Paris',          DATE_ADD(UTC_TIMESTAMP(), INTERVAL 3 DAY),  DATE_ADD(UTC_TIMESTAMP(), INTERVAL 3 DAY)  + INTERVAL 3 HOUR,1800,'active'),
+('Agadir','Casablanca',     DATE_ADD(UTC_TIMESTAMP(), INTERVAL 4 DAY),  DATE_ADD(UTC_TIMESTAMP(), INTERVAL 4 DAY)  + INTERVAL 1 HOUR,450, 'active'),
+('Casablanca','Istanbul',   DATE_ADD(UTC_TIMESTAMP(), INTERVAL 5 DAY),  DATE_ADD(UTC_TIMESTAMP(), INTERVAL 5 DAY)  + INTERVAL 4 HOUR,2200,'active'),
+('Marrakech','Madrid',      DATE_ADD(UTC_TIMESTAMP(), INTERVAL 7 DAY),  DATE_ADD(UTC_TIMESTAMP(), INTERVAL 7 DAY)  + INTERVAL 2 HOUR,1250,'active'),
+('Agadir','Madrid',         DATE_ADD(UTC_TIMESTAMP(), INTERVAL 10 DAY), DATE_ADD(UTC_TIMESTAMP(), INTERVAL 10 DAY) + INTERVAL 3 HOUR,1500,'active'),
+('Casablanca','Paris',      DATE_ADD(UTC_TIMESTAMP(), INTERVAL 14 DAY), DATE_ADD(UTC_TIMESTAMP(), INTERVAL 14 DAY) + INTERVAL 3 HOUR,1700,'active');
 
 -- Générer 8 rangées de 6 sièges pour chaque vol.
 INSERT INTO seats (flight_id,seat_number,`row_number`,seat_letter,class,position,price,status)

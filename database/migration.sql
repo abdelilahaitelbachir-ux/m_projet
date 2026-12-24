@@ -1,5 +1,4 @@
-USE airfly;
-
+USE `airfly.1`;
 -- Limite de tentatives de connexion
 CREATE TABLE IF NOT EXISTS login_attempts (
   id INT AUTO_INCREMENT PRIMARY KEY,

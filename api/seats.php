@@ -4,6 +4,7 @@ require_once __DIR__ . '/_bootstrap.php';
 api_require_method('GET');
 
 $flightId = (int)($_GET['flight_id'] ?? 0);
+if($flightId<1)json_out(['error'=>'Identifiant de vol invalide.'],422);
 $f = $pdo->prepare("SELECT id,origin,destination,departure_at,arrival_at,base_price FROM flights WHERE id=? AND status='active'");
 $f->execute([$flightId]);
 $flight = $f->fetch();

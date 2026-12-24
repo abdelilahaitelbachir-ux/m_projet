@@ -1,0 +1,13 @@
+{
+  "name": "airfly/booking-platform",
+  "description": "AirFly airline booking platform",
+  "type": "project",
+  "require": {
+    "php": ">=8.2",
+    "dompdf/dompdf": "^3.1",
+    "phpmailer/phpmailer": "7.4",
+    "stripe/stripe-php": "^22.0"
+  },
+  "config": {"sort-packages": true, "allow-plugins": {}},
+  "autoload": {"psr-4": {"AirFly\\": "src/"}}
+}

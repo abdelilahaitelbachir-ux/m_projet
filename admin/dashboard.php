@@ -12,7 +12,7 @@ $revenue = (float)$pdo->query("SELECT COALESCE(SUM(total_price),0) FROM bookings
 $cancelled = (int)$pdo->query("SELECT COUNT(*) FROM bookings WHERE status='cancelled'")->fetchColumn();
 $fill = $pdo->query("SELECT f.id,f.origin,f.destination,f.departure_at,COUNT(s.id) AS total,COALESCE(SUM(s.status='booked'),0) AS booked
     FROM flights f LEFT JOIN seats s ON s.flight_id=f.id
-    WHERE f.status='active' AND f.departure_at>=NOW() GROUP BY f.id ORDER BY f.departure_at LIMIT 10")->fetchAll();
+    WHERE f.status='active' AND f.departure_at>=UTC_TIMESTAMP() GROUP BY f.id ORDER BY f.departure_at LIMIT 10")->fetchAll();
 $pageTitle = 'Administration';
 require '../includes/header.php';
 ?>
@@ -37,5 +37,5 @@ require '../includes/header.php';
     </div>
     <?php endforeach; ?>
 </section>
-<div class="admin-links"><a class="button button-gold" href="flights.php">Gérer les vols</a><a class="button button-dark" href="bookings.php">Voir les réservations</a><a class="button button-dark" href="admin/export.php">Exporter en CSV</a></div>
+<div class="admin-links"><a class="button button-gold" href="flights.php">Gérer les vols</a><a class="button button-dark" href="bookings.php">Voir les réservations</a><a class="button button-dark" href="admin/export.php">Exporter en CSV</a><a class="button button-dark" href="audit-logs.php">Journal d’audit</a></div>
 <?php require '../includes/footer.php'; ?>
